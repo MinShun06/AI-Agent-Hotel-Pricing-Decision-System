@@ -37,6 +37,10 @@ def _number(value):
     return float(match.group().replace(",", "")) if match else None
 
 
+def _integer(value):
+    return int(round(float(value))) if value is not None else None
+
+
 def _first(data, *keys, default=None):
     for key in keys:
         if data.get(key) is not None:
@@ -71,13 +75,13 @@ def save_hotels(hotel_list, city="台北"):
             "hotel_id": _first(hotel, "hotelId", "hotel_id", default=str(name)),
             "name": str(name),
             "city": _first(hotel, "city", default=city),
-            "price": price,
-            "total_price": total_price if total_price is not None else price,
+            "price": _integer(price),
+            "total_price": _integer(total_price if total_price is not None else price),
             "currency": currency,
             "rating": _number(_first(hotel, "rating")),
             "rating_text": _first(hotel, "ratingText", "rating_text"),
-            "review_count": _number(_first(hotel, "reviewCount", "review_count")),
-            "star": _number(_first(hotel, "star")),
+            "review_count": _integer(_number(_first(hotel, "reviewCount", "review_count"))),
+            "star": _integer(_number(_first(hotel, "star"))),
             "room_name": _first(hotel, "roomName", "room_name"),
             "location": _first(hotel, "location"),
             "check_in": _first(hotel, "checkIn", "check_in"),
