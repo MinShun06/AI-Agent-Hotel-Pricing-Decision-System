@@ -47,11 +47,14 @@ def scrape_booking(city="台北", checkin="2027-01-20", checkout="2027-01-21"):
     try:
         client = ApifyClient(token)
         run = client.actor(ACTOR_ID).call(run_input=run_input)
-        if not run or not run.get("defaultDatasetId"):
-            return 0, "Apify Actor 未回傳可讀取的資料集。"
+        dataset_id = getattr(run, "default_dataset_id", None) or (
+            run.get("defaultDatasetId") if isinstance(run, dict) else None
+        )
+        if not dataset_id:
+            raise RuntimeError("Apify Actor 未回傳 defaultDatasetId。")
 
         hotel_list = []
-        for item in client.dataset(run["defaultDatasetId"]).iterate_items():
+        for item in client.dataset(dataset_id).iterate_items():
             if item.get("type") != "hotel":
                 continue
             hotel_list.append({
