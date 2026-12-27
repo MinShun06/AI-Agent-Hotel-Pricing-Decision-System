@@ -1,0 +1,6 @@
+openai
+apify-client
+supabase
+streamlit
+pandas
+python-dotenv
