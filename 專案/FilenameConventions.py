@@ -10,10 +10,16 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 
 CITY_OPTIONS = {
-    "台北": {"cityId": 579, "cityName": "Taipei"},
+    "台北": {"cityId": 617, "cityName": "Taipei"},
     "高雄": {"cityId": 720, "cityName": "Kaohsiung"},
-    "沖繩": {"cityId": 925, "cityName": "Okinawa"},
+    "台中": {"cityId": 1369, "cityName": "Taichung"},
+    "台南": {"cityId": 1370, "cityName": "Tainan"},
+    "沖繩": {"cityId": 543, "cityName": "Okinawa"},
     "東京": {"cityId": 228, "cityName": "Tokyo"},
+    "大阪": {"cityId": 219, "cityName": "Osaka"},
+    "首爾": {"cityId": 274, "cityName": "Seoul"},
+    "曼谷": {"cityId": 359, "cityName": "Bangkok"},
+    "峇里島": {"cityId": 723, "cityName": "Bali"},
     "Bali": {"cityId": 723, "cityName": "Bali"},
 }
 ACTOR_ID = "lergassy/tripcom-scraper"
