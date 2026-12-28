@@ -97,18 +97,17 @@ def analyze_watchlist(
         if prices:
             latest = max(prices, key=lambda point: point[0])[1]
             values = [price for _, price in prices]
-            price_summary = (
-                f"最新價格 TWD {latest:,.0f}；歷史最低 TWD {min(values):,.0f}；"
-                f"歷史最高 TWD {max(values):,.0f}；歷史平均 TWD {sum(values) / len(values):,.0f}"
-            )
+            lowest = min(values)
+            highest = max(values)
+            average = sum(values) / len(values)
         else:
-            latest = None
-            values = []
-            price_summary = "目前沒有歷史價格紀錄"
+            latest = lowest = highest = average = None
 
-        target_summary = f"目標價 TWD {target_price:,.0f}" if target_price is not None else "未設定目標價"
+        format_price = lambda value: f"{value:,.0f}" if value is not None else "無資料"
+        target_summary = format_price(float(target_price)) if target_price is not None else "未設定"
         summaries.append(
-            f"- {name}：{price_summary}；{target_summary}；共 {len(values)} 筆歷史紀錄"
+            f"{name} | 最新價 {format_price(latest)} | 最低價 {format_price(lowest)} | "
+            f"最高價 {format_price(highest)} | 平均價 {format_price(average)} | 目標價 {target_summary} TWD"
         )
 
     api_key = _setting("NKUST_API_KEY")
@@ -120,6 +119,8 @@ def analyze_watchlist(
             "NKUST_BASE_URL",
             "https://www.iai.nkust.edu.tw/aihub/v1",
         ),
+        timeout=60.0,
+        max_retries=2,
     )
     response = client.chat.completions.create(
         model=_setting("NKUST_MODEL", "Furen-std"),
@@ -127,21 +128,19 @@ def analyze_watchlist(
             {
                 "role": "system",
                 "content": (
-                    "你是專業訂房價格分析顧問。全程使用台灣繁體中文回答。"
-                    "比較清單中的 1～3 家飯店，明確指出目前最值得下單的一家；"
-                    "逐家說明目前價格是否低於使用者目標價或歷史均價，並根據價格趨勢"
-                    "給出直接訂房或繼續觀望的建議與理由。不得捏造缺少的價格資料。"
+                    "全程使用台灣繁體中文。比較飯店，指出目前最值得下單者；"
+                    "說明最新價是否低於目標價或歷史均價，並建議下單或觀望。無資料勿推測。"
                 ),
             },
             {
                 "role": "user",
                 "content": (
-                    f"【使用者目標】\n{user_goal or '未提供額外目標，請以價格與歷史趨勢比較。'}\n\n"
-                    f"【追蹤飯店價格摘要】\n{chr(10).join(summaries)}"
+                    f"目標：{user_goal or '依價格與歷史均價比較'}\n"
+                    f"飯店：\n{chr(10).join(summaries)}"
                 ),
             },
         ],
-        temperature=0.4,
+        temperature=0.2,
     )
     return response.choices[0].message.content or "AI 暫時沒有產生分析結果。"
 
