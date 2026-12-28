@@ -68,6 +68,84 @@ def run_hotel_agent(user_prompt, max_price=3000, min_rating=7.5, city="台北"):
         "hotels": hotels,
     }
 
+
+def analyze_watchlist(
+    user_goal: str,
+    watchlist_items: list[dict],
+    history_records: list[dict],
+) -> str:
+    if not watchlist_items:
+        return "目前沒有追蹤中的飯店，請先加入 1～3 家飯店。"
+
+    history_by_name = {}
+    for record in history_records:
+        name = record.get("name")
+        try:
+            price = float(record.get("price"))
+        except (TypeError, ValueError):
+            continue
+        if name:
+            history_by_name.setdefault(name, []).append(
+                (str(record.get("scraped_at") or ""), price)
+            )
+
+    summaries = []
+    for item in watchlist_items:
+        name = item.get("hotel_name") or "未命名飯店"
+        prices = history_by_name.get(name, [])
+        target_price = item.get("target_price")
+        if prices:
+            latest = max(prices, key=lambda point: point[0])[1]
+            values = [price for _, price in prices]
+            price_summary = (
+                f"最新價格 TWD {latest:,.0f}；歷史最低 TWD {min(values):,.0f}；"
+                f"歷史最高 TWD {max(values):,.0f}；歷史平均 TWD {sum(values) / len(values):,.0f}"
+            )
+        else:
+            latest = None
+            values = []
+            price_summary = "目前沒有歷史價格紀錄"
+
+        target_summary = f"目標價 TWD {target_price:,.0f}" if target_price is not None else "未設定目標價"
+        summaries.append(
+            f"- {name}：{price_summary}；{target_summary}；共 {len(values)} 筆歷史紀錄"
+        )
+
+    api_key = _setting("NKUST_API_KEY")
+    if not api_key:
+        raise RuntimeError("請設定 NKUST_API_KEY 才能使用高科 iAI。")
+    client = OpenAI(
+        api_key=api_key,
+        base_url=_setting(
+            "NKUST_BASE_URL",
+            "https://www.iai.nkust.edu.tw/aihub/v1",
+        ),
+    )
+    response = client.chat.completions.create(
+        model=_setting("NKUST_MODEL", "Furen-std"),
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "你是專業訂房價格分析顧問。全程使用台灣繁體中文回答。"
+                    "比較清單中的 1～3 家飯店，明確指出目前最值得下單的一家；"
+                    "逐家說明目前價格是否低於使用者目標價或歷史均價，並根據價格趨勢"
+                    "給出直接訂房或繼續觀望的建議與理由。不得捏造缺少的價格資料。"
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"【使用者目標】\n{user_goal or '未提供額外目標，請以價格與歷史趨勢比較。'}\n\n"
+                    f"【追蹤飯店價格摘要】\n{chr(10).join(summaries)}"
+                ),
+            },
+        ],
+        temperature=0.4,
+    )
+    return response.choices[0].message.content or "AI 暫時沒有產生分析結果。"
+
+
 if __name__ == "__main__":
     user_query = "我想找平價且評價不錯的飯店，預算要在 3000 元以下，請幫我分析哪幾間最划算？"
     result = run_hotel_agent(user_query, max_price=3000, min_rating=8.0)

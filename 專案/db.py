@@ -155,3 +155,77 @@ def fetch_price_history(city="台北", hotel_name=None):
         }
         for row in response.data or []
     ]
+
+
+def get_watchlist(city: str | None = None) -> list[dict]:
+    query = _get_client().table("watchlist").select("id,city,hotel_name,target_price,created_at")
+    if city:
+        query = query.eq("city", city.strip())
+    response = query.order("created_at").execute()
+    return response.data or []
+
+
+def add_to_watchlist(
+    city: str,
+    hotel_name: str,
+    target_price: int | None = None,
+) -> tuple[bool, str]:
+    city = city.strip()
+    hotel_name = hotel_name.strip()
+    if not city or not hotel_name:
+        return False, "城市與飯店名稱不可空白。"
+
+    client = _get_client()
+    existing = (
+        client.table("watchlist")
+        .select("hotel_name")
+        .eq("city", city)
+        .execute()
+        .data
+        or []
+    )
+    normalized_name = hotel_name.casefold()
+    if any((item.get("hotel_name") or "").strip().casefold() == normalized_name for item in existing):
+        return False, "這間飯店已在目前城市的追蹤清單中。"
+    if len(existing) >= 3:
+        return False, "每個城市最多追蹤 3 家飯店。"
+
+    client.table("watchlist").insert({
+        "city": city,
+        "hotel_name": hotel_name,
+        "target_price": _integer(target_price),
+    }).execute()
+    return True, "已加入追蹤"
+
+
+def remove_from_watchlist(item_id: int) -> None:
+    _get_client().table("watchlist").delete().eq("id", item_id).execute()
+
+
+def get_hotels_price_history(
+    hotel_names: list[str],
+    city: str | None = None,
+) -> list[dict]:
+    names = list(dict.fromkeys(name.strip() for name in hotel_names if name.strip()))
+    if not names:
+        return []
+
+    query = (
+        _get_client()
+        .table("hotel_prices")
+        .select("name,city,price,currency,scraped_at")
+        .in_("name", names)
+    )
+    if city:
+        query = query.eq("city", city.strip())
+    response = query.order("scraped_at").execute()
+    return [
+        {
+            "name": row.get("name"),
+            "city": row.get("city"),
+            "price": _number(row.get("price")),
+            "currency": row.get("currency"),
+            "scraped_at": row.get("scraped_at"),
+        }
+        for row in response.data or []
+    ]

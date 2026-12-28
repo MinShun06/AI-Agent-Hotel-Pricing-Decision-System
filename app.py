@@ -8,8 +8,17 @@ import streamlit as st
 PROJECT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "專案")
 sys.path.append(PROJECT_DIR)
 
-from 專案.agent import run_hotel_agent
-from 專案.db import fetch_hotels_from_db, fetch_price_history, init_db, save_hotels
+from 專案.agent import analyze_watchlist, run_hotel_agent
+from 專案.db import (
+    add_to_watchlist,
+    fetch_hotels_from_db,
+    fetch_price_history,
+    get_hotels_price_history,
+    get_watchlist,
+    init_db,
+    remove_from_watchlist,
+    save_hotels,
+)
 from 專案.FilenameConventions import scrape_booking
 
 
@@ -156,10 +165,11 @@ except Exception as error:
     hotels = []
     st.warning(f"無法讀取 Supabase 飯店資料：{error}")
 
-hotel_tab, trend_tab, agent_tab = st.tabs([
+hotel_tab, trend_tab, agent_tab, watchlist_tab = st.tabs([
     "🏨 飯店推薦清單",
     "📈 價格趨勢圖表",
     "🤖 AI 決策分析",
+    "🎯 追蹤比價",
 ])
 
 with hotel_tab:
@@ -250,3 +260,181 @@ with agent_tab:
                         }
                     )
                     st.dataframe(result_df, use_container_width=True, hide_index=True)
+
+with watchlist_tab:
+    st.subheader(f"{city} 追蹤比價")
+    try:
+        watchlist_items = get_watchlist(city=city)
+        watchlist_error = None
+    except Exception as error:
+        watchlist_items = []
+        watchlist_error = error
+        st.error(f"無法讀取追蹤清單：{error}")
+
+    try:
+        city_hotels = fetch_hotels_from_db(city=city)
+        available_names = sorted({
+            hotel["title"] for hotel in city_hotels if hotel.get("title")
+        })
+    except Exception as error:
+        available_names = []
+        st.warning(f"無法載入城市飯店選項：{error}")
+
+    st.markdown("#### 新增追蹤")
+    st.progress(min(len(watchlist_items) / 3, 1.0))
+    st.caption(f"目前進度：{len(watchlist_items)} / 3 家")
+    manual_option = "手動輸入飯店名稱"
+    hotel_selection = st.selectbox(
+        "從資料庫選擇飯店，或手動輸入",
+        [manual_option, *available_names],
+        key="watchlist_hotel_selection",
+    )
+    if hotel_selection == manual_option:
+        hotel_keyword = st.text_input(
+            "飯店名稱關鍵字",
+            placeholder="輸入資料庫中的飯店名稱",
+            key="watchlist_manual_hotel_name",
+        ).strip()
+        matching_names = [
+            name for name in available_names
+            if hotel_keyword.casefold() in name.casefold()
+        ] if hotel_keyword else []
+        if len(matching_names) == 1:
+            watchlist_hotel_name = matching_names[0]
+        elif len(matching_names) > 1:
+            watchlist_hotel_name = st.selectbox(
+                "符合的飯店",
+                matching_names,
+                key="watchlist_matching_hotel",
+            )
+        else:
+            watchlist_hotel_name = hotel_keyword
+    else:
+        watchlist_hotel_name = hotel_selection
+
+    set_target_price = st.checkbox("設定目標預算價格")
+    target_price = None
+    if set_target_price:
+        target_price = st.number_input(
+            "目標預算價格（TWD）",
+            min_value=1,
+            value=3000,
+            step=100,
+            format="%d",
+        )
+
+    if st.button("加入追蹤", type="primary", disabled=watchlist_error is not None):
+        if not watchlist_hotel_name:
+            st.warning("請選擇或輸入飯店名稱。")
+        else:
+            try:
+                added, message = add_to_watchlist(
+                    city,
+                    watchlist_hotel_name,
+                    int(target_price) if target_price is not None else None,
+                )
+            except Exception as error:
+                st.error(f"加入追蹤失敗：{error}")
+            else:
+                if added:
+                    st.success(message)
+                    watchlist_items = get_watchlist(city=city)
+                    st.session_state.pop("watchlist_ai_analysis", None)
+                else:
+                    st.warning(message)
+
+    st.markdown("#### 目前追蹤名單")
+    st.progress(min(len(watchlist_items) / 3, 1.0))
+    st.caption(f"目前進度：{len(watchlist_items)} / 3 家")
+    if watchlist_items:
+        for item in watchlist_items:
+            name_column, target_column, remove_column = st.columns([5, 2, 1])
+            name_column.write(f"**{item.get('hotel_name') or '未命名飯店'}**")
+            item_target = item.get("target_price")
+            target_label = f"NT$ {item_target:,.0f}" if item_target is not None else "未設定"
+            target_column.write(f"目標價：{target_label}")
+            if remove_column.button("移除", key=f"remove_watchlist_{item['id']}"):
+                try:
+                    remove_from_watchlist(item["id"])
+                except Exception as error:
+                    st.error(f"移除追蹤失敗：{error}")
+                else:
+                    st.session_state.pop("watchlist_ai_analysis", None)
+                    st.rerun()
+    else:
+        st.info("目前沒有追蹤飯店。")
+
+    st.markdown("#### 多飯店價格走勢")
+    watchlist_names = [item.get("hotel_name") for item in watchlist_items if item.get("hotel_name")]
+    try:
+        history_records = get_hotels_price_history(watchlist_names, city=city)
+    except Exception as error:
+        history_records = []
+        st.error(f"無法讀取追蹤飯店價格歷史：{error}")
+
+    if history_records:
+        watch_history_df = pd.DataFrame(history_records)
+        watch_history_df["scraped_at"] = pd.to_datetime(
+            watch_history_df["scraped_at"], errors="coerce", utc=True
+        )
+        watch_history_df["price"] = pd.to_numeric(watch_history_df["price"], errors="coerce")
+        watch_history_df = watch_history_df.dropna(subset=["scraped_at", "price"])
+        chart_df = watch_history_df.pivot_table(
+            index="scraped_at",
+            columns="name",
+            values="price",
+            aggfunc="last",
+        ).sort_index()
+        if len(watch_history_df) > 1 and not chart_df.empty:
+            st.line_chart(chart_df, y_label="價格 (TWD)")
+        else:
+            st.info("目前只有一筆價格紀錄，累積更多資料後即可比較走勢。")
+
+        statistics = []
+        for item in watchlist_items:
+            name = item.get("hotel_name")
+            prices = watch_history_df.loc[watch_history_df["name"] == name].sort_values("scraped_at")["price"]
+            if prices.empty:
+                latest_price = lowest_price = highest_price = None
+            else:
+                latest_price = prices.iloc[-1]
+                lowest_price = prices.min()
+                highest_price = prices.max()
+            statistics.append({
+                "飯店": name,
+                "最新價 (TWD)": latest_price,
+                "最低價 (TWD)": lowest_price,
+                "最高價 (TWD)": highest_price,
+            })
+        st.dataframe(pd.DataFrame(statistics), use_container_width=True, hide_index=True)
+    else:
+        st.info("追蹤飯店目前沒有價格歷史紀錄。")
+
+    st.markdown("#### 追蹤名單 AI 比價")
+    watchlist_goal = st.text_area(
+        "補充你的訂房目標",
+        placeholder="例如：預計下個月入住，希望價格低於近期平均即可下單。",
+        key="watchlist_user_goal",
+        height=100,
+    )
+    if st.button(
+        "啟動追蹤飯店 AI 決策分析",
+        disabled=not watchlist_items,
+        use_container_width=True,
+    ):
+        try:
+            with st.spinner("高科 iAI 正在比較追蹤飯店價格..."):
+                st.session_state["watchlist_ai_analysis"] = analyze_watchlist(
+                    watchlist_goal,
+                    watchlist_items,
+                    history_records,
+                )
+                st.session_state["watchlist_ai_city"] = city
+        except Exception as error:
+            st.error(f"追蹤飯店 AI 分析失敗：{error}")
+
+    if (
+        st.session_state.get("watchlist_ai_analysis")
+        and st.session_state.get("watchlist_ai_city") == city
+    ):
+        st.markdown(st.session_state["watchlist_ai_analysis"])
