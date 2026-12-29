@@ -1,5 +1,6 @@
 import os
 
+import httpx
 from openai import OpenAI
 import streamlit as st
 from dotenv import load_dotenv
@@ -21,47 +22,50 @@ def _create_client(api_key, base_url):
     return OpenAI(
         api_key=api_key,
         base_url=base_url,
-        timeout=30.0,
+        timeout=httpx.Timeout(timeout=120.0, connect=10.0, read=60.0, write=30.0),
         max_retries=0,
     )
 
 
 def _request_ai(messages, temperature):
-    primary = (
-        "高科 iAI",
-        _setting("NKUST_API_KEY"),
-        _setting("NKUST_BASE_URL", "https://www.iai.nkust.edu.tw/aihub/v1"),
-        _setting("NKUST_MODEL", "Furen-std"),
-    )
-    providers = [primary]
-    backup_base = _setting("BACKUP_API_BASE")
-    backup_key = _setting("BACKUP_API_KEY")
-    backup_model = _setting("BACKUP_MODEL")
-    if backup_base and backup_key and backup_model:
-        providers.append(("備援 AI", backup_key, backup_base, backup_model))
-
-    for provider_name, api_key, base_url, model in providers:
-        try:
-            if not api_key:
-                raise RuntimeError("未設定此 AI 服務的 API key。")
-            client = _create_client(api_key, base_url)
-            response = client.chat.completions.create(
-                model=model,
-                messages=messages,
-                temperature=temperature,
-            )
-            content = response.choices[0].message.content or ""
-            if not content.strip():
-                raise RuntimeError("AI 服務回傳空白內容。")
-            return content
-        except Exception as error:
-            safe_error = str(error)
-            for secret in (api_key, _setting("NKUST_API_KEY"), _setting("BACKUP_API_KEY")):
-                if secret:
-                    safe_error = safe_error.replace(secret, "[REDACTED]")
-            print(f"[AI Error] {type(error).__name__}: {safe_error}", flush=True)
-            print(f"[AI Error] {provider_name} 呼叫失敗。", flush=True)
-    return None
+    api_key = _setting("NKUST_API_KEY")
+    try:
+        if not api_key:
+            raise RuntimeError("請設定 NKUST_API_KEY 才能使用高科 iAI。")
+        client = _create_client(
+            api_key,
+            _setting("NKUST_BASE_URL", "https://www.iai.nkust.edu.tw/aihub/v1"),
+        )
+        stream = client.chat.completions.create(
+            model=_setting("NKUST_MODEL", "Furen-std"),
+            messages=messages,
+            temperature=temperature,
+            max_tokens=1024,
+            stream=True,
+        )
+        chunks = []
+        for chunk in stream:
+            choices = getattr(chunk, "choices", None)
+            if not choices:
+                continue
+            delta = getattr(choices[0], "delta", None)
+            content = getattr(delta, "content", None) if delta else None
+            if content:
+                chunks.append(content)
+        result = "".join(chunks).strip()
+        if not result:
+            raise RuntimeError("高科 iAI 回傳空白內容。")
+        return result
+    except Exception as e:
+        safe_error = str(e)
+        cause = e.__cause__
+        safe_cause = str(cause) if cause is not None else "None"
+        if api_key:
+            safe_error = safe_error.replace(api_key, "[REDACTED]")
+            safe_cause = safe_cause.replace(api_key, "[REDACTED]")
+        print(f"[AI Error] {type(e).__name__}: {safe_error}", flush=True)
+        print(f"[AI Cause] {type(e.__cause__).__name__}: {safe_cause}", flush=True)
+        return None
 
 
 def _number(value):
@@ -190,19 +194,22 @@ def run_hotel_agent(user_prompt, max_price=3000, min_rating=7.5, city="台北"):
             "analysis": f"目前在「{city}」沒有可用的飯店資料，請先載入該城市的飯店資料。",
             "hotels": [],
         }
-    prompt_hotels = hotels[:10]
+    prompt_hotels = hotels[:5]
     hotels_str = "\n".join(
         f"{hotel['title']} | {_price_label(hotel.get('price'))} | 評分 {hotel.get('rating', '未知')} | "
         f"房型 {hotel.get('room_name') or '未提供'} | 地點 {hotel.get('location') or '未提供'}"
         for hotel in prompt_hotels
     )
     user_input = (
-        f"城市：{city}\n需求：{user_prompt}\n候選飯店（評分高、價格低排序）：\n{hotels_str}"
+        f"城市：{city}\n需求：{user_prompt}\n候選飯店：\n{hotels_str}"
     )
     messages = [
         {
             "role": "system",
-            "content": "使用台灣繁體中文，依價格、評分與需求推薦最適合的飯店，簡述前三名理由。",
+            "content": (
+                "全程使用台灣繁體中文。直接輸出簡潔 Markdown 表格，接著列前三名推薦與精簡理由。"
+                "只使用候選資料，不要補充未提供的資訊。"
+            ),
         },
         {"role": "user", "content": user_input},
     ]
@@ -268,7 +275,10 @@ def analyze_watchlist(
     messages = [
         {
             "role": "system",
-            "content": "全程使用台灣繁體中文。比較飯店，指出最值得下單者；說明最新價是否低於目標或均價，並建議下單或觀望。",
+            "content": (
+                "全程使用台灣繁體中文。直接輸出簡潔 Markdown 表格與前三名推薦；"
+                "指出最新價是否低於目標價或歷史均價，並簡述下單或觀望理由。"
+            ),
         },
         {
             "role": "user",
