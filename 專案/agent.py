@@ -1,6 +1,8 @@
 import os
+import socket
+from urllib.parse import urlparse
 
-from openai import OpenAI
+import requests
 import streamlit as st
 from dotenv import load_dotenv
 from .db import fetch_hotels_from_db
@@ -14,16 +16,27 @@ def _setting(name, default=None):
         value = st.secrets.get(name)
     except Exception:
         value = None
-    return value or os.getenv(name) or default
+    if isinstance(value, str):
+        value = value.strip()
+    if not value:
+        value = os.getenv(name)
+        if isinstance(value, str):
+            value = value.strip()
+    if not value:
+        value = default
+        if isinstance(value, str):
+            value = value.strip()
+    return value
 
 
 def _create_client(api_key, base_url):
-    return OpenAI(
-        api_key=api_key,
-        base_url=base_url,
-        timeout=120.0,
-        max_retries=0,
-    )
+    return {
+        "url": f"{base_url.rstrip('/')}/chat/completions",
+        "headers": {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+    }
 
 
 def _request_ai(messages, temperature):
@@ -31,27 +44,36 @@ def _request_ai(messages, temperature):
     try:
         if not api_key:
             raise RuntimeError("請設定 NKUST_API_KEY 才能使用高科 iAI。")
-        client = _create_client(
-            api_key,
-            _setting("NKUST_BASE_URL", "https://www.iai.nkust.edu.tw/aihub/v1"),
+        base_url = _setting(
+            "NKUST_BASE_URL",
+            "https://www.iai.nkust.edu.tw/aihub/v1",
         )
-        stream = client.chat.completions.create(
-            model=_setting("NKUST_MODEL", "Furen-std"),
-            messages=messages,
-            temperature=temperature,
-            max_tokens=1024,
-            stream=True,
+        model = _setting("NKUST_MODEL", "Furen-std")
+        print("[AI URL]", repr(base_url), flush=True)
+        print("[AI Model]", repr(model), flush=True)
+        try:
+            host = urlparse(base_url).hostname
+            print("[AI DNS]", socket.getaddrinfo(host, 443), flush=True)
+        except Exception as dns_error:
+            print(
+                f"[AI DNS] {type(dns_error).__name__}: {dns_error}",
+                flush=True,
+            )
+
+        request = _create_client(api_key, base_url)
+        resp = requests.post(
+            request["url"],
+            headers=request["headers"],
+            json={
+                "model": model,
+                "messages": messages,
+                "temperature": temperature,
+                "max_tokens": 1024,
+            },
+            timeout=(10, 60),
         )
-        chunks = []
-        for chunk in stream:
-            choices = getattr(chunk, "choices", None)
-            if not choices:
-                continue
-            delta = getattr(choices[0], "delta", None)
-            content = getattr(delta, "content", None) if delta else None
-            if content:
-                chunks.append(content)
-        result = "".join(chunks).strip()
+        resp.raise_for_status()
+        result = resp.json()["choices"][0]["message"]["content"].strip()
         if not result:
             raise RuntimeError("高科 iAI 回傳空白內容。")
         return result
