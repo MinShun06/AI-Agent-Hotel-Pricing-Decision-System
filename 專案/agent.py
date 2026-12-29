@@ -68,7 +68,7 @@ def _request_ai(messages, temperature):
                 "model": model,
                 "messages": messages,
                 "temperature": temperature,
-                "max_tokens": 1024,
+                "max_tokens": 2048,
             },
             timeout=(10, 60),
         )
@@ -215,7 +215,7 @@ def run_hotel_agent(user_prompt, max_price=3000, min_rating=7.5, city="台北"):
             "analysis": f"目前在「{city}」沒有可用的飯店資料，請先載入該城市的飯店資料。",
             "hotels": [],
         }
-    prompt_hotels = hotels[:5]
+    prompt_hotels = hotels[:10]
     hotels_str = "\n".join(
         f"{hotel['title']} | {_price_label(hotel.get('price'))} | 評分 {hotel.get('rating', '未知')} | "
         f"房型 {hotel.get('room_name') or '未提供'} | 地點 {hotel.get('location') or '未提供'}"
@@ -228,8 +228,14 @@ def run_hotel_agent(user_prompt, max_price=3000, min_rating=7.5, city="台北"):
         {
             "role": "system",
             "content": (
-                "全程使用台灣繁體中文。直接輸出簡潔 Markdown 表格，接著列前三名推薦與精簡理由。"
-                "只使用候選資料，不要補充未提供的資訊。"
+                "全程使用台灣繁體中文，扮演專業的訂房價格分析顧問。請依以下順序輸出："
+                "1. 先用簡潔的 Markdown 表格列出所有候選飯店（欄位：飯店名稱、價格 TWD、評分、"
+                "房型、地點、重要限制如無窗/無浴缸/晚入住）。"
+                "2. 列出前三名推薦，明確結合使用者需求說明推薦理由、價差與 CP 值優勢"
+                "（可計算每分評價花費），並提醒可能的缺點或注意事項。"
+                "3. 最後用一句話給出「直接下單首選」結論。"
+                "嚴格限制：只能使用提供的候選資料，未提供的欄位填「未提供」，"
+                "不要自行編造設施、距離或優惠資訊。"
             ),
         },
         {"role": "user", "content": user_input},
