@@ -1,6 +1,5 @@
 import os
 
-import httpx
 from openai import OpenAI
 import streamlit as st
 from dotenv import load_dotenv
@@ -22,7 +21,7 @@ def _create_client(api_key, base_url):
     return OpenAI(
         api_key=api_key,
         base_url=base_url,
-        timeout=httpx.Timeout(timeout=120.0, connect=10.0, read=60.0, write=30.0),
+        timeout=120.0,
         max_retries=0,
     )
 
